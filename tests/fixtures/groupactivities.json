@@ -1,0 +1,184 @@
+[
+  {
+    "bookableEarliest": "2026-11-19T05:00:00.000Z",
+    "bookableEarliestExtended": null,
+    "bookableLatest": "2026-12-02T07:30:00.000Z",
+    "bookableLatestExtended": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "cancelled": false,
+    "duration": {
+      "start": "2026-12-03T07:30:00.000Z",
+      "end": "2026-12-03T08:30:00.000Z"
+    },
+    "externalMessage": null,
+    "groupActivityProduct": {
+      "id": 1925,
+      "name": "Träning MedWeight Plus"
+    },
+    "id": 979338,
+    "instructors": [
+      {
+        "id": 41,
+        "isSubstitute": false,
+        "name": "Susanne J"
+      }
+    ],
+    "internalMessage": null,
+    "locations": [],
+    "name": "Träning MedWeight Plus",
+    "price": null,
+    "slots": {
+      "hasWaitingList": true,
+      "inWaitingList": 0,
+      "leftToBook": 2,
+      "leftToBookIncDropin": 2,
+      "reservedForDropin": 0,
+      "total": 3,
+      "totalBookable": 3
+    }
+  },
+  {
+    "bookableEarliest": "2026-11-26T05:00:00.000Z",
+    "bookableEarliestExtended": null,
+    "bookableLatest": "2026-12-03T08:55:00.000Z",
+    "bookableLatestExtended": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "cancelled": false,
+    "duration": {
+      "start": "2026-12-03T09:00:00.000Z",
+      "end": "2026-12-03T09:45:00.000Z"
+    },
+    "externalMessage": null,
+    "groupActivityProduct": {
+      "id": 2105,
+      "name": "Pilates Mind*"
+    },
+    "id": 935087,
+    "instructors": [
+      {
+        "id": 283,
+        "isSubstitute": false,
+        "name": "Marina S"
+      }
+    ],
+    "internalMessage": null,
+    "locations": [
+      {
+        "id": 36,
+        "name": "Kurslokal/Yogasal"
+      }
+    ],
+    "name": "Pilates Mind*",
+    "price": null,
+    "slots": {
+      "hasWaitingList": true,
+      "inWaitingList": 0,
+      "leftToBook": 12,
+      "leftToBookIncDropin": 12,
+      "reservedForDropin": 0,
+      "total": 17,
+      "totalBookable": 17
+    }
+  },
+  {
+    "bookableEarliest": "2026-11-19T05:00:00.000Z",
+    "bookableEarliestExtended": null,
+    "bookableLatest": "2026-12-02T11:00:00.000Z",
+    "bookableLatestExtended": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "cancelled": false,
+    "duration": {
+      "start": "2026-12-03T11:00:00.000Z",
+      "end": "2026-12-03T12:00:00.000Z"
+    },
+    "externalMessage": null,
+    "groupActivityProduct": {
+      "id": 1925,
+      "name": "Träning MedWeight Plus"
+    },
+    "id": 985053,
+    "instructors": [
+      {
+        "id": 41,
+        "isSubstitute": false,
+        "name": "Susanne J"
+      }
+    ],
+    "internalMessage": null,
+    "locations": [],
+    "name": "Träning MedWeight Plus",
+    "price": null,
+    "slots": {
+      "hasWaitingList": true,
+      "inWaitingList": 0,
+      "leftToBook": 3,
+      "leftToBookIncDropin": 3,
+      "reservedForDropin": 0,
+      "total": 3,
+      "totalBookable": 3
+    }
+  },
+  {
+    "bookableEarliest": "2026-11-26T05:00:00.000Z",
+    "bookableEarliestExtended": null,
+    "bookableLatest": "2026-12-03T17:05:00.000Z",
+    "bookableLatestExtended": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "cancelled": false,
+    "duration": {
+      "start": "2026-12-03T17:10:00.000Z",
+      "end": "2026-12-03T17:55:00.000Z"
+    },
+    "externalMessage": null,
+    "groupActivityProduct": {
+      "id": 1976,
+      "name": "Cirkelfys"
+    },
+    "id": 935255,
+    "instructors": [
+      {
+        "id": 256,
+        "isSubstitute": false,
+        "name": "Maria N"
+      }
+    ],
+    "internalMessage": null,
+    "locations": [
+      {
+        "id": 31,
+        "name": "Stora salen"
+      }
+    ],
+    "name": "Cirkelfys",
+    "price": null,
+    "slots": {
+      "hasWaitingList": true,
+      "inWaitingList": 5,
+      "leftToBook": 0,
+      "leftToBookIncDropin": 0,
+      "reservedForDropin": 0,
+      "total": 18,
+      "totalBookable": 18
+    }
+  }
+]
