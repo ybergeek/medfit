@@ -10,7 +10,6 @@ A Rust service that books Medfit gym classes automatically at the moment booking
 
 - Payments, cancelling bookings, or any gym feature other than booking group classes.
 - Self-signup. Accounts are invite-only.
-- Multiple gym locations. Business unit 26 (Medfit Flemingsberg) is the only one supported at first, kept in config.
 
 ## Findings about the gym site
 
@@ -26,7 +25,21 @@ Fields per class: `id`, `name`, `duration.start/end`, `instructors[].name`, `can
 
 Booking opens at 05:00 UTC, either 7 or 14 days ahead depending on the class. The scheduler reads `bookableEarliest` from each class and doesn't hard-code the offset.
 
-The responses to the booking POST (success, full, not yet open) have not been captured. The client logs them on the first live run, and error classification is adjusted from that.
+Captured responses to the booking POST:
+
+| Case | Response |
+|---|---|
+| Booked | 2xx with a booking object |
+| Class full | HTTP 403 `{"errorCode":"NO_FREE_SLOTS_AVAILABLE"}` |
+| Not open yet | HTTP 403 `{"errorCode":"TOO_EARLY_TO_BOOK","earliestTimepoint":"<ISO time>"}` |
+| Already booked | HTTP 403 `{"errorCode":"NO_FREE_SLOTS_AVAILABLE"}`, identical to "full" |
+| Wrong login | HTTP 401 |
+
+Because "full" and "already booked" look the same, the scheduler checks the customer's bookings to tell them apart.
+
+The class list refuses a `period` of 14 days or more (HTTP 403, `TIMERANGE_MUST_BE_SHORTER_THAN`). The client fetches longer ranges in 7-day chunks.
+
+The gym has more than one location. Medfit Flemingsberg is business unit 26 and Medfit Farsta is 165. The class list is requested per business unit, and `my bookings` covers all of them.
 
 ## Architecture
 
@@ -42,12 +55,12 @@ One binary, `medfit`, one Deployment with one replica.
 
 | Table | Columns |
 |---|---|
-| `users` | id, email (unique), display_name, role (`admin`/`user`), password_hash (Argon2id), active |
+| `users` | id, email (unique), display_name, role (`admin`/`user`), password_hash (Argon2id, empty until the invite is accepted), active |
 | `invites` | id, user_id, token_hash, expires_at, used_at |
 | `gym_accounts` | user_id (unique), gym_username, password_enc (AES-256-GCM, random nonce per row), status (`ok`/`needs_attention`), last_login_at |
-| `rules` | id, user_id, weekday, start_time (local time), name_match, allow_waiting_list, enabled |
-| `picks` | id, user_id, gym_class_id, class_name, class_start, allow_waiting_list, created_at |
-| `bookings` | id, user_id, gym_class_id, source (`rule`/`pick`), status, message, attempted_at; unique `(user_id, gym_class_id)` |
+| `rules` | id, user_id, business_unit, weekday, start_time (local time), name_match, allow_waiting_list, enabled |
+| `picks` | id, user_id, business_unit, gym_class_id, class_name, class_start, allow_waiting_list, created_at |
+| `bookings` | id, user_id, gym_class_id, business_unit, class_name, class_start, source (`rule`/`pick`), status (`attempting`/`booked`/`already_booked`/`full`/`failed`), message, attempted_at; unique `(user_id, gym_class_id)` |
 | `sessions` | token_hash, user_id, csrf_secret, expires_at |
 
 Class data is not stored. It is fetched from the public list and cached in memory for about one minute.
@@ -56,12 +69,12 @@ Every query is scoped by the signed-in `user_id`.
 
 ## Scheduling
 
-1. **Sync loop, every 5 minutes.** Fetch classes for the next 15 days. For each active user with a working gym account, select classes matching a rule (weekday, local start time in `Europe/Stockholm`, name contains `name_match`) or a pick. Skip classes that are cancelled, already in `bookings`, or already booked at the gym (checked with `list_my_bookings`).
+1. **Sync loop, every 5 minutes.** Fetch classes for the next 15 days, once per business unit that any user's rules or picks mention. For each active user with a working gym account, select classes matching a rule (weekday, local start time in `Europe/Stockholm`, name contains `name_match`) or a pick. Skip classes that are cancelled, already in `bookings`, or already booked at the gym (checked with `list_my_bookings`).
 2. **Timer per match.** Schedule a tokio timer at `bookableEarliest`. Re-planning on each sync is idempotent: timers are keyed by `(user_id, gym_class_id)`.
 3. **Pre-warm.** 60 seconds before a window opens, make sure the user has a token with more than 10 minutes left, and log in again if not.
-4. **Fire.** POST the booking at the open instant. If the API says the class isn't open yet, retry every 200 ms for up to 10 seconds. If the class is full, book the waiting list only when the rule or pick allows it (default off). Any other error is recorded as failed.
-5. **Record.** Insert into `bookings` before the POST (status `attempting`) and update after, so a crash never causes a duplicate attempt.
-6. **Restart recovery.** The next sync rebuilds timers. A class whose window opened less than 10 minutes ago is still attempted.
+4. **Fire.** POST the booking at the open instant. If the API says the class isn't open yet, retry every 200 ms for up to 10 seconds. The rule's or pick's waiting-list flag is sent with the request (default off), so the gym decides whether a full class takes a waiting-list place. If the answer is `NO_FREE_SLOTS_AVAILABLE`, the customer's bookings are checked to record `already_booked` or `full`. Any other error is recorded as failed.
+5. **Record.** Insert into `bookings` before the POST (status `attempting`) and update after, so a crash never causes a duplicate attempt. A Postgres advisory lock lets only one scheduler run at a time.
+6. **Restart recovery.** The next sync rebuilds timers. A class that is already open when it is planned (for example a rule created today, or after a restart) is booked immediately, as long as it has not started and has no row in `bookings`. At startup, rows still in `attempting` are set to `failed` ("interrupted by restart"), because their result is unknown. They are not retried automatically.
 7. **Failed login.** Mark the gym account `needs_attention` and stop trying that user until they re-enter the password.
 
 ## Web interface
