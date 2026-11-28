@@ -220,12 +220,22 @@ async fn run(args: Vec<String>) -> Res<()> {
             tracing::info!("scheduler started");
             tokio::select! {
                 _ = scheduler.run() => {}
-                _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+                _ = shutdown_signal() => tracing::info!("shutting down"),
             }
         }
         _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+/// Resolves on Ctrl-C or SIGTERM (what Kubernetes sends when stopping a pod).
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
 }
 
 #[tokio::main]
