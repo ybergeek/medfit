@@ -9,9 +9,9 @@
     },
     "checkedIn": null,
     "customer": {
-      "firstName": "Alf",
-      "id": 14090,
-      "lastName": "Jansson"
+      "firstName": "Test",
+      "id": 1,
+      "lastName": "User"
     },
     "duration": {
       "end": "2026-11-29T11:15:00.000Z",
@@ -41,9 +41,9 @@
     },
     "checkedIn": null,
     "customer": {
-      "firstName": "Alf",
-      "id": 14090,
-      "lastName": "Jansson"
+      "firstName": "Test",
+      "id": 1,
+      "lastName": "User"
     },
     "duration": {
       "end": "2026-11-30T18:55:00.000Z",
@@ -73,9 +73,9 @@
     },
     "checkedIn": null,
     "customer": {
-      "firstName": "Alf",
-      "id": 14090,
-      "lastName": "Jansson"
+      "firstName": "Test",
+      "id": 1,
+      "lastName": "User"
     },
     "duration": {
       "end": "2026-12-02T18:00:00.000Z",
@@ -105,9 +105,9 @@
     },
     "checkedIn": null,
     "customer": {
-      "firstName": "Alf",
-      "id": 14090,
-      "lastName": "Jansson"
+      "firstName": "Test",
+      "id": 1,
+      "lastName": "User"
     },
     "duration": {
       "end": "2026-12-03T17:55:00.000Z",

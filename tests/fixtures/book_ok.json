@@ -1,1 +1,32 @@
-booked: {"additionToEventBooking":null,"businessUnit":{"companyNameForInvoice":"Medfit AB","id":26,"location":"SE","name":"Medfit Flemingsberg"},"checkedIn":null,"customer":{"firstName":"Alf","id":14090,"lastName":"Jansson"},"duration":{"end":"2026-12-05T10:00:00.000Z","start":"2026-12-05T09:00:00.000Z"},"groupActivity":{"id":935402,"name":"BODYPUMP"},"groupActivityBooking":{"id":988472,"order":{"id":868350,"lastModified":"2026-11-28T19:31:52.000Z","number":868355}},"type":"groupActivityBooking"}
+{
+  "additionToEventBooking": null,
+  "businessUnit": {
+    "companyNameForInvoice": "Medfit AB",
+    "id": 26,
+    "location": "SE",
+    "name": "Medfit Flemingsberg"
+  },
+  "checkedIn": null,
+  "customer": {
+    "firstName": "Test",
+    "id": 1,
+    "lastName": "User"
+  },
+  "duration": {
+    "end": "2026-12-05T10:00:00.000Z",
+    "start": "2026-12-05T09:00:00.000Z"
+  },
+  "groupActivity": {
+    "id": 935402,
+    "name": "BODYPUMP"
+  },
+  "groupActivityBooking": {
+    "id": 988472,
+    "order": {
+      "id": 868350,
+      "lastModified": "2026-11-28T19:31:52.000Z",
+      "number": 868355
+    }
+  },
+  "type": "groupActivityBooking"
+}
