@@ -1,0 +1,130 @@
+[
+  {
+    "additionToEventBooking": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 165,
+      "location": "SE",
+      "name": "Medfit Farsta"
+    },
+    "checkedIn": null,
+    "customer": {
+      "firstName": "Alf",
+      "id": 14090,
+      "lastName": "Jansson"
+    },
+    "duration": {
+      "end": "2026-11-29T11:15:00.000Z",
+      "start": "2026-11-29T10:30:00.000Z"
+    },
+    "groupActivity": {
+      "id": 935863,
+      "name": "Cirkelträning*"
+    },
+    "groupActivityBooking": {
+      "id": 986335,
+      "order": {
+        "id": 866416,
+        "lastModified": "2026-11-22T08:21:14.000Z",
+        "number": 866421
+      }
+    },
+    "type": "groupActivityBooking"
+  },
+  {
+    "additionToEventBooking": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "checkedIn": null,
+    "customer": {
+      "firstName": "Alf",
+      "id": 14090,
+      "lastName": "Jansson"
+    },
+    "duration": {
+      "end": "2026-11-30T18:55:00.000Z",
+      "start": "2026-11-30T18:10:00.000Z"
+    },
+    "groupActivity": {
+      "id": 935234,
+      "name": "Cirkelfys"
+    },
+    "groupActivityBooking": {
+      "id": 986603,
+      "order": {
+        "id": 866664,
+        "lastModified": "2026-11-23T06:32:33.000Z",
+        "number": 866669
+      }
+    },
+    "type": "groupActivityBooking"
+  },
+  {
+    "additionToEventBooking": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "checkedIn": null,
+    "customer": {
+      "firstName": "Alf",
+      "id": 14090,
+      "lastName": "Jansson"
+    },
+    "duration": {
+      "end": "2026-12-02T18:00:00.000Z",
+      "start": "2026-12-02T17:00:00.000Z"
+    },
+    "groupActivity": {
+      "id": 935381,
+      "name": "BODYPUMP"
+    },
+    "groupActivityBooking": {
+      "id": 987482,
+      "order": {
+        "id": 867493,
+        "lastModified": "2026-11-25T15:15:55.000Z",
+        "number": 867498
+      }
+    },
+    "type": "groupActivityBooking"
+  },
+  {
+    "additionToEventBooking": null,
+    "businessUnit": {
+      "companyNameForInvoice": "Medfit AB",
+      "id": 26,
+      "location": "SE",
+      "name": "Medfit Flemingsberg"
+    },
+    "checkedIn": null,
+    "customer": {
+      "firstName": "Alf",
+      "id": 14090,
+      "lastName": "Jansson"
+    },
+    "duration": {
+      "end": "2026-12-03T17:55:00.000Z",
+      "start": "2026-12-03T17:10:00.000Z"
+    },
+    "groupActivity": {
+      "id": 935255,
+      "name": "Cirkelfys"
+    },
+    "groupActivityBooking": {
+      "id": 987621,
+      "order": {
+        "id": 867617,
+        "lastModified": "2026-11-26T05:59:45.000Z",
+        "number": 867622
+      }
+    },
+    "type": "groupActivityBooking"
+  }
+]
