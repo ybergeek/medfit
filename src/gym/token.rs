@@ -49,7 +49,11 @@ impl Session {
             .map_err(|_| GymError::BadToken("sub is not a number".into()))?;
         let expires_at = DateTime::from_timestamp(claims.exp, 0)
             .ok_or_else(|| GymError::BadToken("exp out of range".into()))?;
-        Ok(Self { token: token.to_owned(), customer_id, expires_at })
+        Ok(Self {
+            token: token.to_owned(),
+            customer_id,
+            expires_at,
+        })
     }
 
     /// True if the token is still valid for at least `margin` more time.
@@ -62,9 +66,7 @@ impl Session {
 /// anywhere in the JSON that looks like a JWT.
 pub fn find_jwt(v: &Value) -> Option<String> {
     match v {
-        Value::String(s) if s.starts_with("eyJ") && s.matches('.').count() == 2 => {
-            Some(s.clone())
-        }
+        Value::String(s) if s.starts_with("eyJ") && s.matches('.').count() == 2 => Some(s.clone()),
         Value::Array(a) => a.iter().find_map(find_jwt),
         Value::Object(o) => o.values().find_map(find_jwt),
         _ => None,
