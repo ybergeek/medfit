@@ -1,31 +1,88 @@
-//! Small command-line tool for exercising the gym client.
+//! Command-line tool for the Medfit auto-booker.
 //!
-//! Credentials come from MEDFIT_USER and MEDFIT_PASS (never from arguments,
-//! so they stay out of shell history).
+//! Environment:
+//!   DATABASE_URL           Postgres connection string (database commands)
+//!   MEDFIT_ENCRYPTION_KEY  base64 of 32 bytes, see `genkey`
+//!   MEDFIT_USER, MEDFIT_PASS  gym login (login, bookings, book, account set)
 //!
-//!   medfit classes [days]          list upcoming classes (default 8 days)
-//!   medfit login                   check that the credentials work
-//!   medfit bookings                show your bookings as raw JSON
-//!   medfit book <class-id> [--waiting-list]   book one class, print raw reply
+//! Credentials are read from the environment, never from arguments, so they
+//! stay out of shell history.
 
-use chrono::{Duration, Utc};
-use medfit::gym::{GymClient, GymConfig, GymError};
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
-fn credentials() -> Result<(String, String), String> {
-    let user = std::env::var("MEDFIT_USER").map_err(|_| "MEDFIT_USER is not set")?;
-    let pass = std::env::var("MEDFIT_PASS").map_err(|_| "MEDFIT_PASS is not set")?;
-    Ok((user, pass))
+use aes_gcm::{Aes256Gcm, KeyInit, aead::OsRng};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use chrono::{Duration, NaiveTime, Utc, Weekday};
+use medfit::{
+    crypto::Cipher,
+    db::{self, NewPick, NewRule},
+    gym::{GymClient, GymConfig},
+    scheduler::{Scheduler, Settings},
+};
+
+const USAGE: &str = "usage:
+  medfit classes <business-unit> [days]
+  medfit login | bookings
+  medfit book <class-id> [--waiting-list]
+  medfit genkey
+  medfit migrate
+  medfit user add <email> <name> [--admin]
+  medfit account set <email>
+  medfit rule add <email> <business-unit> <weekday> <HH:MM> <name-match> [--waiting-list]
+  medfit pick add <email> <business-unit> <class-id> [--waiting-list]
+  medfit run";
+
+type Res<T> = Result<T, String>;
+
+fn env(name: &str) -> Res<String> {
+    std::env::var(name).map_err(|_| format!("{name} is not set"))
 }
 
-async fn run(args: Vec<String>) -> Result<(), String> {
+fn credentials() -> Res<(String, String)> {
+    Ok((env("MEDFIT_USER")?, env("MEDFIT_PASS")?))
+}
+
+fn cipher() -> Res<Cipher> {
+    Cipher::from_base64(&env("MEDFIT_ENCRYPTION_KEY")?).map_err(|e| e.to_string())
+}
+
+async fn pool() -> Res<sqlx::PgPool> {
+    db::connect(&env("DATABASE_URL")?)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn arg<'a>(args: &'a [String], i: usize, what: &str) -> Res<&'a str> {
+    args.get(i)
+        .map(String::as_str)
+        .ok_or_else(|| format!("missing {what}\n{USAGE}"))
+}
+
+fn num(s: &str, what: &str) -> Res<i64> {
+    s.parse().map_err(|_| format!("{what} must be a number"))
+}
+
+async fn user_id(pool: &sqlx::PgPool, email: &str) -> Res<i64> {
+    db::user_id_by_email(pool, email)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no user with email {email}"))
+}
+
+async fn run(args: Vec<String>) -> Res<()> {
+    let flag = |name: &str| args.iter().any(|a| a == name);
     let gym = GymClient::new(GymConfig::default()).map_err(|e| e.to_string())?;
-    let err = |e: GymError| e.to_string();
-    match args.first().map(String::as_str) {
-        Some("classes") => {
-            let days: i64 = args.get(1).map_or(Ok(8), |d| d.parse()).map_err(|_| "days must be a number")?;
+    let words: Vec<&str> = args.iter().take(2).map(String::as_str).collect();
+    match words.as_slice() {
+        ["classes", ..] => {
+            let unit = num(arg(&args, 1, "business unit")?, "business unit")?;
+            let days = args.get(2).map_or(Ok(8), |d| num(d, "days"))?;
             let now = Utc::now();
-            for c in gym.list_classes(now, now + Duration::days(days)).await.map_err(err)? {
+            let list = gym
+                .list_classes(unit, now, now + Duration::days(days))
+                .await
+                .map_err(|e| e.to_string())?;
+            for c in list {
                 let opens = c.bookable_earliest.map_or("-".into(), |t| t.to_rfc3339());
                 println!(
                     "{:>7}  {}  {:<28} {:>2}/{:<2} left  opens {}{}",
@@ -39,35 +96,145 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                 );
             }
         }
-        Some("login") => {
+        ["login"] => {
             let (u, p) = credentials()?;
-            let s = gym.login(&u, &p).await.map_err(err)?;
-            println!("ok: customer {} token valid until {}", s.customer_id, s.expires_at);
+            let s = gym.login(&u, &p).await.map_err(|e| e.to_string())?;
+            println!(
+                "ok: customer {} token valid until {}",
+                s.customer_id, s.expires_at
+            );
         }
-        Some("bookings") => {
+        ["bookings"] => {
             let (u, p) = credentials()?;
-            let s = gym.login(&u, &p).await.map_err(err)?;
-            let v = gym.my_bookings(&s, Utc::now()).await.map_err(err)?;
-            println!("{}", serde_json::to_string_pretty(&v).unwrap());
-        }
-        Some("book") => {
-            let id: i64 = args.get(1).ok_or("usage: book <class-id>")?.parse().map_err(|_| "class id must be a number")?;
-            let waiting = args.iter().any(|a| a == "--waiting-list");
-            let (u, p) = credentials()?;
-            let s = gym.login(&u, &p).await.map_err(err)?;
-            match gym.book(&s, id, waiting).await {
-                Ok(v) => println!("booked: {v}"),
-                Err(GymError::Api { status, body }) => println!("rejected: HTTP {status}: {body}"),
-                Err(e) => return Err(e.to_string()),
+            let s = gym.login(&u, &p).await.map_err(|e| e.to_string())?;
+            for b in gym
+                .my_bookings(&s, Utc::now())
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                println!(
+                    "{:>7}  {}  {}  ({})",
+                    b.group_activity.id,
+                    b.duration.start.format("%a %d %b %H:%MZ"),
+                    b.group_activity.name,
+                    b.business_unit.name
+                );
             }
         }
-        _ => return Err("usage: medfit classes [days] | login | bookings | book <class-id> [--waiting-list]".into()),
+        ["book", _] => {
+            let id = num(arg(&args, 1, "class id")?, "class id")?;
+            let (u, p) = credentials()?;
+            let s = gym.login(&u, &p).await.map_err(|e| e.to_string())?;
+            let out = gym
+                .book(&s, id, flag("--waiting-list"))
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{out:?}");
+        }
+        ["genkey"] => println!("{}", STANDARD.encode(Aes256Gcm::generate_key(OsRng))),
+        ["migrate"] => {
+            db::MIGRATOR
+                .run(&pool().await?)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("migrations applied");
+        }
+        ["user", "add"] => {
+            let (email, name) = (arg(&args, 2, "email")?, arg(&args, 3, "name")?);
+            let role = if flag("--admin") { "admin" } else { "user" };
+            let id = db::insert_user(&pool().await?, email, name, role)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("created user {id}");
+        }
+        ["account", "set"] => {
+            let pool = pool().await?;
+            let uid = user_id(&pool, arg(&args, 2, "email")?).await?;
+            let (u, p) = credentials()?;
+            db::upsert_gym_account(&pool, uid, &u, &cipher()?.encrypt(&p))
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("gym account saved");
+        }
+        ["rule", "add"] => {
+            let pool = pool().await?;
+            let uid = user_id(&pool, arg(&args, 2, "email")?).await?;
+            let rule = NewRule {
+                business_unit: num(arg(&args, 3, "business unit")?, "business unit")?,
+                weekday: arg(&args, 4, "weekday")?
+                    .parse::<Weekday>()
+                    .map_err(|_| "weekday must be like mon, tue, ...")?,
+                start_time: NaiveTime::parse_from_str(arg(&args, 5, "time")?, "%H:%M")
+                    .map_err(|_| "time must be HH:MM")?,
+                name_match: arg(&args, 6, "name match")?.to_string(),
+                allow_waiting_list: flag("--waiting-list"),
+            };
+            let id = db::insert_rule(&pool, uid, &rule)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("created rule {id}");
+        }
+        ["pick", "add"] => {
+            let pool = pool().await?;
+            let uid = user_id(&pool, arg(&args, 2, "email")?).await?;
+            let unit = num(arg(&args, 3, "business unit")?, "business unit")?;
+            let class_id = num(arg(&args, 4, "class id")?, "class id")?;
+            let now = Utc::now();
+            let classes = gym
+                .list_classes(unit, now, now + Duration::days(30))
+                .await
+                .map_err(|e| e.to_string())?;
+            let class = classes
+                .iter()
+                .find(|c| c.id == class_id)
+                .ok_or("class not found in the next 30 days")?;
+            let pick = NewPick {
+                business_unit: unit,
+                gym_class_id: class_id,
+                class_name: class.name.clone(),
+                class_start: class.duration.start,
+                allow_waiting_list: flag("--waiting-list"),
+            };
+            let id = db::insert_pick(&pool, uid, &pick)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!(
+                "created pick {id}: {} at {}",
+                class.name, class.duration.start
+            );
+        }
+        ["run"] => {
+            let pool = pool().await?;
+            db::MIGRATOR.run(&pool).await.map_err(|e| e.to_string())?;
+            let _lock = db::try_scheduler_lock(&pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("another scheduler already holds the lock")?;
+            let failed = db::fail_interrupted_attempts(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            if failed > 0 {
+                tracing::warn!("{failed} attempt(s) were interrupted by the last restart");
+            }
+            let scheduler = Scheduler::new(pool, Arc::new(gym), cipher()?, Settings::default());
+            tracing::info!("scheduler started");
+            tokio::select! {
+                _ = scheduler.run() => {}
+                _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+            }
+        }
+        _ => return Err(USAGE.into()),
     }
     Ok(())
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
     match run(std::env::args().skip(1).collect()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
