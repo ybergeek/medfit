@@ -5,12 +5,16 @@ edition = "2024"
 
 [dependencies]
 aes-gcm = "0.10"
+argon2 = "0.5"
+askama = "0.16"
+axum = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["json", "gzip", "rustls", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "migrate", "macros"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
@@ -18,4 +22,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
+
+# Argon2 is far too slow unoptimized; the web tests hash passwords repeatedly.
+[profile.dev.package."*"]
+opt-level = 3
