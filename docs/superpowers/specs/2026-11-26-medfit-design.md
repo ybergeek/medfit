@@ -45,7 +45,7 @@ The gym has more than one location. Medfit Flemingsberg is business unit 26 and 
 
 One binary, `medfit`, one Deployment with one replica.
 
-- **Web (axum):** server-rendered pages (askama templates, htmx for small updates, no JS build step).
+- **Web (axum):** server-rendered pages (askama templates) with plain HTML forms and redirects. No JavaScript, so no build step and a strict Content-Security-Policy.
 - **Scheduler (tokio tasks in the same process):** sync loop plus one timer per planned booking.
 - **Gym client:** isolated module wrapping the BRP API. Interface: `login`, `list_classes`, `list_my_bookings`, `book`. Depends only on `reqwest`. Tested against recorded JSON fixtures.
 - **Storage:** Postgres on rp5 (`192.168.1.124:5432`), database `medfit`, dedicated user, migrations with `sqlx`.
@@ -79,17 +79,33 @@ Every query is scoped by the signed-in `user_id`.
 
 ## Web interface
 
-- **Classes:** day-by-day list of upcoming classes with instructor, spots left, booking-opens time, and a "book automatically" button (creates a pick). Booked and attempted classes show their status.
-- **Rules:** list and add/remove recurring rules.
-- **History:** the user's booking attempts and results.
-- **Settings:** change app password, update gym login.
-- **Admin (admin role only):** create user (generates an invite link), deactivate user.
+Plain HTML forms; every action is a form post followed by a redirect. Mobile-first layout, light and dark.
+
+| Route | Purpose |
+|---|---|
+| `/login`, `/logout` | Email and password sign-in. Five failures per email or per client address block further attempts for 15 minutes. |
+| `/invite/<token>` | One-time link (valid 7 days). The invited person sets a password and is signed in. |
+| `/` Classes | Upcoming classes (next 14 days) per location, grouped by Stockholm day, with spots left, when booking opens and a status badge (by rule, picked, booked, full, failed, cancelled). "Book automatically" creates a pick, with an optional waiting-list box. A pick can be removed until the scheduler has attempted it. |
+| `/rules` | Add, pause, resume and delete recurring rules (location, weekday, local start time, class-name text, waiting list). At most 50 per user. |
+| `/history` | The user's last 100 booking attempts with status and message. |
+| `/settings` | Change the app password (signs out other sessions). Save the gym login: the app tries it once against the gym and refuses to save a login the gym rejects, so typos cannot flag the account. |
+| `/healthz` | Probe endpoint (checks the database). |
+
+Name and start time of a pick come from the gym's class list on the server, never from the form. The Classes page does not ask the gym for the user's bookings on each view, so a class booked by hand on the gym's site does not show as booked here (the scheduler still skips it).
+
+Users are invited from the command line: `medfit invite <email> <name>` prints a link. An admin page in the web interface is not built yet; the `admin` role exists but gives no extra rights in the web interface.
+
+Locations are fixed in code: 26 Flemingsberg and 165 Farsta.
 
 ## Security
 
 - **Two layers in front of the app:** Cloudflare Access (email allow-list, includes every family member) and the app's own login.
 - The app verifies the `Cf-Access-Jwt-Assertion` header (signature against the team's JWKS, audience tag, expiry) on every request except `/healthz`. The Access email must match the signed-in app user.
-- App passwords are hashed with Argon2id. Sessions use random tokens stored hashed. Cookies are `Secure`, `HttpOnly`, `SameSite=Strict`. State-changing requests carry a CSRF token. Login and invite endpoints are rate-limited.
+- App passwords are hashed with Argon2id (minimum 12 characters). Unknown emails are checked against a dummy hash so they take as long as wrong passwords.
+- Sessions are random 256-bit tokens; only their SHA-256 hash is stored. They last 14 days. Cookies are `HttpOnly`, `SameSite=Strict` and `Secure` (switchable off only for plain-HTTP testing). Deactivating a user ends their sessions; changing the password signs out all other sessions.
+- Every form post carries a per-session CSRF token. Every query that touches user data filters on the signed-in user's id.
+- Pages are sent with `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'`, `X-Frame-Options: DENY`, `nosniff`, and `Cache-Control: no-store`. Templates escape all output.
+- The login rate limit is kept in memory, so it resets when the pod restarts.
 - Gym passwords are encrypted with a 32-byte key from the environment (SOPS secret). The key is not in the database.
 - Gym passwords, tokens and app passwords are never logged. Logs identify users by id only.
 - A dedicated Postgres user with access to the `medfit` database only. Its password is not shared with any other service.
