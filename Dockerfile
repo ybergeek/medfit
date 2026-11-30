@@ -6,6 +6,8 @@ COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && echo '' > src/lib.rs \
     && cargo build --release --locked && rm -rf src target/release/deps/medfit* target/release/medfit*
 COPY migrations migrations
+COPY templates templates
+COPY static static
 COPY src src
 # Copied files can be older than the placeholder build; force a rebuild.
 RUN find src -type f -exec touch {} + && cargo build --release --locked
