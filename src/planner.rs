@@ -55,7 +55,9 @@ pub struct Planned {
 }
 
 impl Rule {
-    fn matches(&self, c: &GroupActivity) -> bool {
+    /// True if this rule wants the class: same location, local weekday and
+    /// start time, and the class name contains the rule's text.
+    pub fn matches(&self, c: &GroupActivity) -> bool {
         if c.business_unit.id != self.business_unit {
             return false;
         }

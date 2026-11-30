@@ -72,7 +72,7 @@ pub async fn insert_user(
     sqlx::query_scalar(
         "INSERT INTO users (email, display_name, role) VALUES ($1, $2, $3) RETURNING id",
     )
-    .bind(email)
+    .bind(email.trim().to_lowercase())
     .bind(display_name)
     .bind(role)
     .fetch_one(pool)
@@ -80,8 +80,8 @@ pub async fn insert_user(
 }
 
 pub async fn user_id_by_email(pool: &PgPool, email: &str) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(email)
+    sqlx::query_scalar("SELECT id FROM users WHERE email = lower($1)")
+        .bind(email.trim())
         .fetch_optional(pool)
         .await
 }
@@ -319,6 +319,27 @@ mod tests {
 
     async fn user(pool: &PgPool, email: &str) -> i64 {
         insert_user(pool, email, "Test", "user").await.unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn emails_are_stored_lowercase_and_found_in_any_case(pool: PgPool) {
+        let id = insert_user(&pool, " Alf@Example.COM ", "Alf", "user")
+            .await
+            .unwrap();
+        assert_eq!(
+            user_id_by_email(&pool, "ALF@example.com").await.unwrap(),
+            Some(id)
+        );
+        let stored: String = sqlx::query_scalar("SELECT email FROM users")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, "alf@example.com");
+        assert!(
+            insert_user(&pool, "alf@example.com", "Dup", "user")
+                .await
+                .is_err()
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
