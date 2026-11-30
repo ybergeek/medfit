@@ -4,6 +4,9 @@
 //!   DATABASE_URL           Postgres connection string (database commands)
 //!   MEDFIT_ENCRYPTION_KEY  base64 of 32 bytes, see `genkey`
 //!   MEDFIT_USER, MEDFIT_PASS  gym login (login, bookings, book, account set)
+//!   MEDFIT_LISTEN          web server address for `run` (default 0.0.0.0:8080)
+//!   MEDFIT_BASE_URL        public address, used in invite links
+//!   MEDFIT_COOKIE_SECURE   set to `false` only for plain-HTTP testing
 //!
 //! Credentials are read from the environment, never from arguments, so they
 //! stay out of shell history.
@@ -14,10 +17,12 @@ use aes_gcm::{Aes256Gcm, KeyInit, aead::OsRng};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Duration, NaiveTime, Utc, Weekday};
 use medfit::{
+    auth,
     crypto::Cipher,
     db::{self, NewPick, NewRule},
     gym::{GymClient, GymConfig},
     scheduler::{Scheduler, Settings},
+    web::{self, AppState, WebConfig},
 };
 
 const USAGE: &str = "usage:
@@ -27,6 +32,7 @@ const USAGE: &str = "usage:
   medfit genkey
   medfit migrate
   medfit user add <email> <name> [--admin]
+  medfit invite <email> <name>        print a one-time link for setting a password
   medfit account set <email>
   medfit rule add <email> <business-unit> <weekday> <HH:MM> <name-match> [--waiting-list]
   medfit pick add <email> <business-unit> <class-id> [--waiting-list]
@@ -147,6 +153,31 @@ async fn run(args: Vec<String>) -> Res<()> {
                 .map_err(|e| e.to_string())?;
             println!("created user {id}");
         }
+        ["invite", _] => {
+            let (email, name) = (arg(&args, 1, "email")?, arg(&args, 2, "name")?);
+            let pool = pool().await?;
+            let uid = match db::user_id_by_email(&pool, email)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                Some(id) => id,
+                None => db::insert_user(&pool, email, name, "user")
+                    .await
+                    .map_err(|e| e.to_string())?,
+            };
+            let token = auth::random_token();
+            let expires = Utc::now() + Duration::days(7);
+            web::store::create_invite(&pool, uid, &auth::hash_token(&token), expires)
+                .await
+                .map_err(|e| e.to_string())?;
+            let base =
+                std::env::var("MEDFIT_BASE_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+            println!("{}/invite/{token}", base.trim_end_matches('/'));
+            eprintln!(
+                "The link works once and expires on {}.",
+                expires.format("%Y-%m-%d %H:%M UTC")
+            );
+        }
         ["account", "set"] => {
             let pool = pool().await?;
             let uid = user_id(&pool, arg(&args, 2, "email")?).await?;
@@ -216,10 +247,42 @@ async fn run(args: Vec<String>) -> Res<()> {
             if failed > 0 {
                 tracing::warn!("{failed} attempt(s) were interrupted by the last restart");
             }
-            let scheduler = Scheduler::new(pool, Arc::new(gym), cipher()?, Settings::default());
+            let addr: std::net::SocketAddr = std::env::var("MEDFIT_LISTEN")
+                .unwrap_or_else(|_| "0.0.0.0:8080".into())
+                .parse()
+                .map_err(|_| "MEDFIT_LISTEN must look like 0.0.0.0:8080")?;
+            let cookie_secure = !matches!(
+                std::env::var("MEDFIT_COOKIE_SECURE").as_deref(),
+                Ok("false" | "0")
+            );
+            if !cookie_secure {
+                tracing::warn!(
+                    "session cookies are not marked Secure (MEDFIT_COOKIE_SECURE=false)"
+                );
+            }
+            let cipher = cipher()?;
+            let gym = Arc::new(gym);
+            let scheduler = Scheduler::new(
+                pool.clone(),
+                gym.clone(),
+                cipher.clone(),
+                Settings::default(),
+            );
+            let state = AppState::new(
+                pool,
+                gym,
+                cipher,
+                WebConfig {
+                    cookie_secure,
+                    ..WebConfig::default()
+                },
+            );
             tracing::info!("scheduler started");
             tokio::select! {
                 _ = scheduler.run() => {}
+                served = web::serve(state, addr, std::future::pending()) => {
+                    served.map_err(|e| format!("web server stopped: {e}"))?;
+                }
                 _ = shutdown_signal() => tracing::info!("shutting down"),
             }
         }
