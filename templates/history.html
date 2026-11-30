@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}History - Medfit{% endblock %}
+{% block content %}
+<h1>History</h1>
+<ul class="list">
+{% for r in rows %}
+  <li>
+    <div class="row">
+      <strong>{{ r.class_name }}</strong>
+      <span>{{ r.class_time }}</span>
+      <span class="muted">{{ r.location }}</span>
+    </div>
+    <div class="row meta">
+      <span class="badge {{ r.status_class }}">{{ r.status }}</span>
+      <span>via {{ r.source }}</span>
+      <span>tried {{ r.attempted }}</span>
+    </div>
+    {% if !r.message.is_empty() %}<div class="muted">{{ r.message }}</div>{% endif %}
+  </li>
+{% else %}
+  <li class="muted">Nothing has been booked yet.</li>
+{% endfor %}
+</ul>
+{% endblock %}

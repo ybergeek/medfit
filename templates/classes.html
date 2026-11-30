@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Classes - Medfit{% endblock %}
+{% block content %}
+<h1>Classes</h1>
+<div class="tabs">
+{% for l in locations %}<a href="/?bu={{ l.value }}" class="{% if l.selected %}on{% endif %}">{{ l.label }}</a>{% endfor %}
+</div>
+{% if let Some(n) = notice %}<p class="notice">{{ n }}</p>{% endif %}
+{% if let Some(e) = error %}<p class="error">{{ e }}</p>{% endif %}
+{% for day in days %}
+<h2>{{ day.label }}</h2>
+<ul class="list">
+{% for c in day.classes %}
+  <li>
+    <div class="row">
+      <span class="time">{{ c.time }}</span>
+      <strong>{{ c.name }}</strong>
+      {% if !c.instructor.is_empty() %}<span class="muted">{{ c.instructor }}</span>{% endif %}
+    </div>
+    <div class="row meta">
+      <span>{{ c.spots }} spots left</span>
+      <span>{{ c.opens }}</span>
+      {% if !c.status_label.is_empty() %}<span class="badge {{ c.status_class }}">{{ c.status_label }}</span>{% endif %}
+    </div>
+    {% if c.can_pick %}
+    <form method="post" action="/picks" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="class_id" value="{{ c.id }}">
+      <input type="hidden" name="business_unit" value="{{ bu }}">
+      <label class="check"><input type="checkbox" name="waiting_list" value="1"> waiting list</label>
+      <button>Book automatically</button>
+    </form>
+    {% endif %}
+    {% if c.can_unpick %}
+    <form method="post" action="/picks/{{ c.id }}/delete" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="business_unit" value="{{ bu }}">
+      <button class="secondary">Remove</button>
+    </form>
+    {% endif %}
+  </li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="muted">No classes found.</p>
+{% endfor %}
+{% endblock %}

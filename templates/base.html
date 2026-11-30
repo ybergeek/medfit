@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Medfit{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% if let Some(s) = shell %}
+<header>
+  <nav>
+    <a href="/" class="{% if s.active == "classes" %}on{% endif %}">Classes</a>
+    <a href="/rules" class="{% if s.active == "rules" %}on{% endif %}">Rules</a>
+    <a href="/history" class="{% if s.active == "history" %}on{% endif %}">History</a>
+    <a href="/settings" class="{% if s.active == "settings" %}on{% endif %}">Settings</a>
+  </nav>
+  <form method="post" action="/logout" class="signout">
+    <input type="hidden" name="csrf" value="{{ s.csrf }}">
+    <span class="muted">{{ s.name }}</span>
+    <button class="secondary">Sign out</button>
+  </form>
+</header>
+{% endif %}
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

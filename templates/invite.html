@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Welcome - Medfit{% endblock %}
+{% block content %}
+<h1>Welcome, {{ name }}</h1>
+<p>Choose a password for your Medfit account. Use at least 12 characters.</p>
+{% if let Some(e) = error %}<p class="error">{{ e }}</p>{% endif %}
+<form method="post" action="/invite/{{ token }}" class="card">
+  <label>Password <input type="password" name="password" autocomplete="new-password" minlength="12" required autofocus></label>
+  <label>Repeat password <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
+  <button>Save password</button>
+</form>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Settings - Medfit{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% if let Some(n) = notice %}<p class="notice">{{ n }}</p>{% endif %}
+{% if let Some(e) = error %}<p class="error">{{ e }}</p>{% endif %}
+
+<h2>Gym login</h2>
+{% if let Some(g) = gym %}
+  <p>Saved login: <strong>{{ g.username }}</strong>. Last used: {{ g.last_login }}.</p>
+  {% if g.needs_attention %}<p class="error">The gym rejected this login ({{ g.message }}). Bookings are paused until you save a working one.</p>{% endif %}
+{% else %}
+  <p class="error">No gym login saved yet. Nothing can be booked until you add one.</p>
+{% endif %}
+<form method="post" action="/settings/gym" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Gym email <input type="email" name="gym_username" autocomplete="off" required></label>
+  <label>Gym password <input type="password" name="gym_password" autocomplete="off" required></label>
+  <button>Check and save</button>
+</form>
+
+<h2>App password</h2>
+<p class="muted">Signed in as {{ email }}.</p>
+<form method="post" action="/settings/password" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+  <label>New password <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
+  <label>Repeat new password <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
+  <button>Change password</button>
+</form>
+{% endblock %}
