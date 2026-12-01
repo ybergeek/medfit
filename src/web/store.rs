@@ -128,18 +128,19 @@ pub async fn create_invite(
     Ok(())
 }
 
-/// Display name of the person an unused, unexpired invite is for.
-pub async fn invite_display_name(
+/// Name and email of the person an unused, unexpired invite is for.
+pub async fn invite_owner(
     pool: &PgPool,
     token_hash: &[u8],
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT u.display_name FROM invites i JOIN users u ON u.id = i.user_id
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT u.display_name, u.email FROM invites i JOIN users u ON u.id = i.user_id
          WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.expires_at > now() AND u.active",
     )
     .bind(token_hash)
     .fetch_optional(pool)
-    .await
+    .await?;
+    Ok(row.map(|r| (r.get("display_name"), r.get("email"))))
 }
 
 /// Use an invite: set the password and mark the invite used, in one
@@ -481,8 +482,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            invite_display_name(&pool, b"tok").await.unwrap().as_deref(),
-            Some("Test")
+            invite_owner(&pool, b"tok").await.unwrap(),
+            Some(("Test".to_string(), "a@example.com".to_string()))
         );
         assert_eq!(
             accept_invite(&pool, b"tok", "pw-hash").await.unwrap(),
@@ -497,7 +498,7 @@ mod tests {
             None,
             "second use"
         );
-        assert!(invite_display_name(&pool, b"tok").await.unwrap().is_none());
+        assert!(invite_owner(&pool, b"tok").await.unwrap().is_none());
         assert_eq!(
             password_hash(&pool, uid).await.unwrap().as_deref(),
             Some("pw-hash")

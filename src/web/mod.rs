@@ -1,5 +1,6 @@
 //! Web interface: server-rendered pages where users manage their rules and
 //! picks and see what the scheduler did.
+pub mod access;
 mod cache;
 mod pages;
 pub mod store;
@@ -18,6 +19,7 @@ use axum::{
 use sqlx::PgPool;
 
 use crate::{auth::RateLimiter, crypto::Cipher, scheduler::GymApi};
+use access::{AccessConfig, AccessIdentity, AccessVerifier};
 use store::SessionUser;
 
 /// The gym locations users can book at: (business unit id, name).
@@ -29,6 +31,9 @@ pub struct WebConfig {
     /// Mark the session cookie `Secure`. Turn off only for plain-HTTP testing.
     pub cookie_secure: bool,
     pub session_ttl: chrono::Duration,
+    /// Require a Cloudflare Access token on every request. `None` turns the
+    /// check off (local testing only).
+    pub access: Option<AccessConfig>,
 }
 
 impl Default for WebConfig {
@@ -36,6 +41,7 @@ impl Default for WebConfig {
         Self {
             cookie_secure: true,
             session_ttl: chrono::Duration::days(14),
+            access: None,
         }
     }
 }
@@ -45,6 +51,7 @@ pub struct AppState<G: GymApi> {
     pub gym: Arc<G>,
     pub cipher: Cipher,
     pub cfg: WebConfig,
+    pub(crate) access: Option<AccessVerifier>,
     pub(crate) limiter: RateLimiter,
     pub(crate) classes: cache::ClassCache,
 }
@@ -57,6 +64,7 @@ impl<G: GymApi> AppState<G> {
             pool,
             gym,
             cipher,
+            access: cfg.access.as_ref().map(AccessVerifier::new),
             cfg,
             limiter: RateLimiter::new(5, Duration::from_secs(15 * 60)),
             classes: cache::ClassCache::default(),
@@ -102,6 +110,17 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> String {
         .to_owned()
 }
 
+impl<G: GymApi> AppState<G> {
+    /// With Access checking on, the Cloudflare identity of the request must be
+    /// the account's own email. With it off, everything is allowed.
+    pub(crate) fn access_allows(&self, extensions: &axum::http::Extensions, email: &str) -> bool {
+        self.access.is_none()
+            || extensions
+                .get::<AccessIdentity>()
+                .is_some_and(|id| id.email == email.trim().to_lowercase())
+    }
+}
+
 /// A signed-in user, found from the session cookie. Requests without a valid
 /// session are redirected to the login page.
 pub struct AuthUser {
@@ -120,7 +139,11 @@ impl<G: GymApi> FromRequestParts<Arc<AppState<G>>> for AuthUser {
         let token = cookie_value(&parts.headers, SESSION_COOKIE).ok_or_else(login)?;
         let token_hash = crate::auth::hash_token(token);
         match store::session_user(&state.pool, &token_hash).await {
-            Ok(Some(user)) => Ok(AuthUser { user, token_hash }),
+            // A session only counts for the person Cloudflare Access says is calling.
+            Ok(Some(user)) if state.access_allows(&parts.extensions, &user.email) => {
+                Ok(AuthUser { user, token_hash })
+            }
+            Ok(Some(_)) => Err(login()),
             Ok(None) => Err(login()),
             Err(e) => {
                 tracing::error!("session lookup failed: {e}");
@@ -176,6 +199,10 @@ pub fn router<G: GymApi>(state: Arc<AppState<G>>) -> Router {
         .route("/settings/password", post(pages::change_password::<G>))
         .route("/settings/gym", post(pages::save_gym_login::<G>))
         .route("/settings/display", post(pages::save_display::<G>))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            access::guard::<G>,
+        ))
         .layer(middleware::map_response(security_headers))
         .with_state(state)
 }

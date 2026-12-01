@@ -349,6 +349,7 @@ pub struct LoginForm {
 pub async fn login<G: GymApi>(
     State(st): St<G>,
     headers: HeaderMap,
+    extensions: axum::http::Extensions,
     Form(f): Form<LoginForm>,
 ) -> Result<Response, AppError> {
     let email = f.email.trim().to_lowercase();
@@ -365,8 +366,10 @@ pub async fn login<G: GymApi>(
         None => (None, auth::dummy_hash().to_owned()),
     };
     let password_ok = verify_blocking(f.password, hash).await;
+    // Behind Cloudflare Access, the Access identity must be this account's own email.
+    let access_ok = st.access_allows(&extensions, &email);
     match user_id {
-        Some(id) if password_ok => {
+        Some(id) if password_ok && access_ok => {
             st.limiter.clear(&email_key);
             let cookie = start_session(&st, id).await?;
             Ok(redirect_with_cookie("/", cookie))
@@ -403,15 +406,30 @@ pub async fn logout<G: GymApi>(
     ))
 }
 
+/// The name on a valid invite, if the caller may use it. Behind Cloudflare
+/// Access only the invited person's own email may.
+async fn invite_name<G: GymApi>(
+    st: &AppState<G>,
+    extensions: &axum::http::Extensions,
+    token_hash: &[u8],
+) -> Result<String, AppError> {
+    const GONE: &str = "This invite link is not valid or has expired.";
+    let (name, email) = store::invite_owner(&st.pool, token_hash)
+        .await?
+        .ok_or(AppError::NotFound(GONE))?;
+    if st.access_allows(extensions, &email) {
+        Ok(name)
+    } else {
+        Err(AppError::NotFound(GONE))
+    }
+}
+
 pub async fn invite_page<G: GymApi>(
     State(st): St<G>,
+    extensions: axum::http::Extensions,
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-    let name = store::invite_display_name(&st.pool, &auth::hash_token(&token))
-        .await?
-        .ok_or(AppError::NotFound(
-            "This invite link is not valid or has expired.",
-        ))?;
+    let name = invite_name(&st, &extensions, &auth::hash_token(&token)).await?;
     Ok(render(InvitePage {
         shell: None,
         name,
@@ -428,15 +446,12 @@ pub struct InviteForm {
 
 pub async fn accept_invite<G: GymApi>(
     State(st): St<G>,
+    extensions: axum::http::Extensions,
     Path(token): Path<String>,
     Form(f): Form<InviteForm>,
 ) -> Result<Response, AppError> {
     let token_hash = auth::hash_token(&token);
-    let name = store::invite_display_name(&st.pool, &token_hash)
-        .await?
-        .ok_or(AppError::NotFound(
-            "This invite link is not valid or has expired.",
-        ))?;
+    let name = invite_name(&st, &extensions, &token_hash).await?;
     let problem = if f.password != f.confirm {
         Some("The two passwords are not the same.".to_string())
     } else {

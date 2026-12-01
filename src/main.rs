@@ -7,6 +7,8 @@
 //!   MEDFIT_LISTEN          web server address for `run` (default 0.0.0.0:8080)
 //!   MEDFIT_BASE_URL        public address, used in invite links
 //!   MEDFIT_COOKIE_SECURE   set to `false` only for plain-HTTP testing
+//!   MEDFIT_ACCESS_TEAM_DOMAIN, MEDFIT_ACCESS_AUD
+//!                          require Cloudflare Access tokens (set both, or neither)
 //!
 //! Credentials are read from the environment, never from arguments, so they
 //! stay out of shell history.
@@ -22,7 +24,7 @@ use medfit::{
     db::{self, NewPick, NewRule},
     gym::{GymClient, GymConfig},
     scheduler::{Scheduler, Settings},
-    web::{self, AppState, WebConfig},
+    web::{self, AppState, WebConfig, access::AccessConfig},
 };
 
 const USAGE: &str = "usage:
@@ -56,6 +58,26 @@ async fn pool() -> Res<sqlx::PgPool> {
     db::connect(&env("DATABASE_URL")?)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Cloudflare Access checking, from `MEDFIT_ACCESS_TEAM_DOMAIN` and
+/// `MEDFIT_ACCESS_AUD`. Both or neither: setting only one is a mistake that
+/// would silently leave the site unprotected, so it stops the start.
+fn access_config() -> Res<Option<AccessConfig>> {
+    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    match (get("MEDFIT_ACCESS_TEAM_DOMAIN"), get("MEDFIT_ACCESS_AUD")) {
+        (Some(team), Some(aud)) => {
+            tracing::info!("requiring Cloudflare Access tokens from {team}");
+            Ok(Some(AccessConfig::new(&team, &aud)))
+        }
+        (None, None) => {
+            tracing::warn!(
+                "Cloudflare Access is NOT being checked (MEDFIT_ACCESS_TEAM_DOMAIN and MEDFIT_ACCESS_AUD are not set)"
+            );
+            Ok(None)
+        }
+        _ => Err("set both MEDFIT_ACCESS_TEAM_DOMAIN and MEDFIT_ACCESS_AUD, or neither".into()),
+    }
 }
 
 fn arg<'a>(args: &'a [String], i: usize, what: &str) -> Res<&'a str> {
@@ -260,6 +282,7 @@ async fn run(args: Vec<String>) -> Res<()> {
                     "session cookies are not marked Secure (MEDFIT_COOKIE_SECURE=false)"
                 );
             }
+            let access = access_config()?;
             let cipher = cipher()?;
             let gym = Arc::new(gym);
             let scheduler = Scheduler::new(
@@ -274,6 +297,7 @@ async fn run(args: Vec<String>) -> Res<()> {
                 cipher,
                 WebConfig {
                     cookie_secure,
+                    access,
                     ..WebConfig::default()
                 },
             );

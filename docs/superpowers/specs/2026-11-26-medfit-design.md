@@ -100,7 +100,10 @@ Locations are fixed in code: 26 Flemingsberg and 165 Farsta.
 ## Security
 
 - **Two layers in front of the app:** Cloudflare Access (email allow-list, includes every family member) and the app's own login.
-- The app verifies the `Cf-Access-Jwt-Assertion` header (signature against the team's JWKS, audience tag, expiry) on every request except `/healthz`. The Access email must match the signed-in app user.
+- The app verifies the `Cf-Access-Jwt-Assertion` header on every request except `/healthz`: RS256 signature against the team's published keys (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, cached for an hour, refetched for an unknown key id at most every 30 seconds), issuer `https://<team>.cloudflareaccess.com`, the application's audience tag, and expiry (5 seconds of clock tolerance). Other algorithms (including `none` and HMAC) and tokens without an email (service tokens) are refused. A request without a valid token gets 403; if the keys cannot be fetched it gets 503, so the site stays closed.
+- The Access email must be the signed-in account's email: signing in, using a session and redeeming an invite all check it. A session cookie is therefore useless to someone with a different Access identity.
+- Access checking is configured with `MEDFIT_ACCESS_TEAM_DOMAIN` and `MEDFIT_ACCESS_AUD`. Setting only one stops the app from starting. Setting neither turns the check off with a warning, for local testing only.
+- The tunnel sends `medfit.stuvsta.win` straight to the Kubernetes Service (no Ingress), like the camera and UniFi hostnames, so the client-address header from Cloudflare reaches the login rate limiter.
 - App passwords are hashed with Argon2id (minimum 12 characters). Unknown emails are checked against a dummy hash so they take as long as wrong passwords.
 - Sessions are random 256-bit tokens; only their SHA-256 hash is stored. They last 14 days. Cookies are `HttpOnly`, `SameSite=Strict` and `Secure` (switchable off only for plain-HTTP testing). Deactivating a user ends their sessions; changing the password signs out all other sessions.
 - Every form post carries a per-session CSRF token. Every query that touches user data filters on the signed-in user's id.

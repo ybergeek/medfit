@@ -11,6 +11,7 @@ use http_body_util::BodyExt;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+use super::access::testing as acc;
 use super::*;
 use crate::{
     auth, db,
@@ -1499,4 +1500,290 @@ async fn a_user_can_hide_at_most_one_hundred_words(pool: PgPool) {
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(r.body.contains("limit of 100"));
+}
+
+// ------------------------------------------------- Cloudflare Access enforced
+
+/// A context where every request must carry a valid Access token.
+async fn access_ctx(pool: PgPool) -> (Ctx, wiremock::MockServer) {
+    let keys = acc::key_server().await;
+    let gym = Arc::new(FakeGym::default());
+    gym.classes
+        .lock()
+        .unwrap()
+        .push(class(100, "Styrka", 26, 2));
+    let cfg = WebConfig {
+        access: Some(acc::config(&keys)),
+        ..WebConfig::default()
+    };
+    let state = AppState::new(pool.clone(), gym.clone(), cipher(), cfg);
+    (
+        Ctx {
+            app: router(state),
+            pool,
+            gym,
+            cipher: cipher(),
+        },
+        keys,
+    )
+}
+
+async fn send_as(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    cookie: Option<&str>,
+    body: Option<String>,
+) -> Resp {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        req = req.header(access::TOKEN_HEADER, t);
+    }
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    if body.is_some() {
+        req = req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    }
+    let resp = app
+        .clone()
+        .oneshot(req.body(Body::from(body.unwrap_or_default())).unwrap())
+        .await
+        .unwrap();
+    let (parts, body) = resp.into_parts();
+    Resp {
+        status: parts.status,
+        headers: parts.headers,
+        body: String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned(),
+    }
+}
+
+async fn access_login(c: &Ctx, token: &str, email: &str, password: &str) -> Resp {
+    send_as(
+        &c.app,
+        "POST",
+        "/login",
+        Some(token),
+        None,
+        Some(form(&[("email", email), ("password", password)])),
+    )
+    .await
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn only_healthz_is_open_without_an_access_token(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    assert_eq!(
+        send_as(&c.app, "GET", "/healthz", None, None, None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    for (method, uri) in [
+        ("GET", "/login"),
+        ("GET", "/"),
+        ("GET", "/static/app.css"),
+        ("POST", "/login"),
+        ("GET", "/invite/x"),
+    ] {
+        let r = send_as(&c.app, method, uri, None, None, None).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{method} {uri}");
+        assert!(
+            r.headers.contains_key("content-security-policy"),
+            "refusals carry the security headers too"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn invalid_access_tokens_are_refused(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    let bad = [
+        (
+            "audience",
+            acc::token(&acc::Opts {
+                aud: "other-app",
+                ..Default::default()
+            }),
+        ),
+        (
+            "expired",
+            acc::token(&acc::Opts {
+                expires_in: -60,
+                ..Default::default()
+            }),
+        ),
+        (
+            "wrong key",
+            acc::token(&acc::Opts {
+                wrong_key: true,
+                ..Default::default()
+            }),
+        ),
+        ("garbage", "garbage".to_string()),
+    ];
+    for (name, t) in &bad {
+        let r = send_as(&c.app, "GET", "/login", Some(t), None, None).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{name}");
+    }
+    let ok = acc::token_for("alf@example.com");
+    assert_eq!(
+        send_as(&c.app, "GET", "/login", Some(&ok), None, None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn signing_in_works_when_the_access_email_matches_the_account(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    add_user(&c.pool, "alf@example.com").await;
+    let token = acc::token_for("Alf@Example.com");
+
+    let r = access_login(&c, &token, "alf@example.com", PASSWORD).await;
+    assert_eq!((r.status, r.location()), (StatusCode::SEE_OTHER, "/"));
+    let cookie = r
+        .set_cookie()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let page = send_as(&c.app, "GET", "/", Some(&token), Some(&cookie), None).await;
+    assert_eq!(page.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn someone_allowed_by_access_cannot_sign_in_as_another_user(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    add_user(&c.pool, "alf@example.com").await;
+    add_user(&c.pool, "eva@example.com").await;
+    let eva_token = acc::token_for("eva@example.com");
+
+    // Eva passed Access, and knows (or guesses) Alf's password.
+    let r = access_login(&c, &eva_token, "alf@example.com", PASSWORD).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(r.set_cookie().is_none());
+    assert!(
+        r.body.contains("Wrong email or password."),
+        "same message as a wrong password"
+    );
+    // Her own account still works.
+    assert_eq!(
+        access_login(&c, &eva_token, "eva@example.com", PASSWORD)
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_stolen_session_cookie_is_useless_with_a_different_access_identity(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    add_user(&c.pool, "alf@example.com").await;
+    let alf_token = acc::token_for("alf@example.com");
+    let eva_token = acc::token_for("eva@example.com");
+    let r = access_login(&c, &alf_token, "alf@example.com", PASSWORD).await;
+    let cookie = r
+        .set_cookie()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let with_eva = send_as(&c.app, "GET", "/", Some(&eva_token), Some(&cookie), None).await;
+    assert_eq!(
+        (with_eva.status, with_eva.location()),
+        (StatusCode::SEE_OTHER, "/login")
+    );
+    assert_eq!(
+        send_as(&c.app, "GET", "/", Some(&alf_token), Some(&cookie), None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_as(&c.app, "GET", "/", None, Some(&cookie), None)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_invite_can_only_be_used_by_the_invited_email(pool: PgPool) {
+    let (c, _keys) = access_ctx(pool).await;
+    let (_, link_token) = invite_for(&c, "eva@example.com", Duration::days(7)).await;
+    let uri = format!("/invite/{link_token}");
+    let body = form(&[("password", PASSWORD), ("confirm", PASSWORD)]);
+    let alf = acc::token_for("alf@example.com");
+    let eva = acc::token_for("eva@example.com");
+
+    assert_eq!(
+        send_as(&c.app, "GET", &uri, Some(&alf), None, None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send_as(&c.app, "POST", &uri, Some(&alf), None, Some(body.clone()))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        store::login_row(&c.pool, "eva@example.com")
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing was set"
+    );
+
+    assert_eq!(
+        send_as(&c.app, "GET", &uri, Some(&eva), None, None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let done = send_as(&c.app, "POST", &uri, Some(&eva), None, Some(body)).await;
+    assert_eq!(
+        (done.status, done.location()),
+        (StatusCode::SEE_OTHER, "/settings?notice=welcome")
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn when_cloudflares_keys_cannot_be_fetched_the_site_stays_closed(pool: PgPool) {
+    let mut cfg = acc::config(&acc::key_server().await);
+    cfg.certs_url = Some("http://127.0.0.1:1/certs".into());
+    let gym = Arc::new(FakeGym::default());
+    let state = AppState::new(
+        pool.clone(),
+        gym,
+        cipher(),
+        WebConfig {
+            access: Some(cfg),
+            ..WebConfig::default()
+        },
+    );
+    let app = router(state);
+    let r = send_as(
+        &app,
+        "GET",
+        "/login",
+        Some(&acc::token_for("alf@example.com")),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        send_as(&app, "GET", "/healthz", None, None, None)
+            .await
+            .status,
+        StatusCode::OK
+    );
 }
