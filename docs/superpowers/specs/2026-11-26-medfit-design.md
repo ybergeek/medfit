@@ -85,10 +85,10 @@ Plain HTML forms; every action is a form post followed by a redirect. Mobile-fir
 |---|---|
 | `/login`, `/logout` | Email and password sign-in. Five failures per email or per client address block further attempts for 15 minutes. |
 | `/invite/<token>` | One-time link (valid 7 days). The invited person sets a password and is signed in. |
-| `/` Classes | Upcoming classes (next 14 days) per location, grouped by Stockholm day, with spots left, when booking opens and a status badge (by rule, picked, booked, full, failed, cancelled). "Book automatically" creates a pick, with an optional waiting-list box. A pick can be removed until the scheduler has attempted it. |
+| `/` Classes | Classes per location from N days ahead (default 7, each user can set 0-14 in Settings) up to 14 days ahead, counted in whole Stockholm days and grouped by day, with spots left, when booking opens and a status badge (by rule, picked, booked, full, failed, cancelled). "Book automatically" creates a pick, with an optional waiting-list box. A pick can be removed until the scheduler has attempted it. |
 | `/rules` | Add, pause, resume and delete recurring rules (location, weekday, local start time, class-name text, waiting list). At most 50 per user. |
 | `/history` | The user's last 100 booking attempts with status and message. |
-| `/settings` | Change the app password (signs out other sessions). Save the gym login: the app tries it once against the gym and refuses to save a login the gym rejects, so typos cannot flag the account. |
+| `/settings` | Class list: the first day shown, and a list of words to hide (a class whose name contains one is left out; picked, rule-matched and attempted classes are never hidden; a "Hide" button on each class adds its name; hidden classes can be shown again with `?show=hidden`). Change the app password (signs out other sessions). Save the gym login: the app tries it once against the gym and refuses to save a login the gym rejects, so typos cannot flag the account. |
 | `/healthz` | Probe endpoint (checks the database). |
 
 Name and start time of a pick come from the gym's class list on the server, never from the form. The Classes page does not ask the gym for the user's bookings on each view, so a class booked by hand on the gym's site does not show as booked here (the scheduler still skips it).

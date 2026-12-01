@@ -19,6 +19,38 @@
   <button>Check and save</button>
 </form>
 
+<h2>Class list</h2>
+<form method="post" action="/settings/display" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Show classes starting this many days ahead and later (0 = from today)
+    <input type="number" name="from_days" min="0" max="14" value="{{ from_days }}" required>
+  </label>
+  <button>Save</button>
+</form>
+
+<h3>Hidden classes</h3>
+<p class="muted">Classes whose name contains one of these words are left out of the list. Classes you have picked, that match a rule, or that were booked are always shown.</p>
+<ul class="list">
+{% for h in hidden %}
+  <li class="row">
+    <strong>{{ h.name }}</strong>
+    <form method="post" action="/hidden/{{ h.id }}/delete" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="settings">
+      <button class="secondary">Remove</button>
+    </form>
+  </li>
+{% else %}
+  <li class="muted">Nothing hidden.</li>
+{% endfor %}
+</ul>
+<form method="post" action="/hidden" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="settings">
+  <label>Hide classes containing <input type="text" name="name" maxlength="60" required></label>
+  <button>Hide</button>
+</form>
+
 <h2>App password</h2>
 <p class="muted">Signed in as {{ email }}.</p>
 <form method="post" action="/settings/password" class="card">

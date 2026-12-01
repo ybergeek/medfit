@@ -73,6 +73,9 @@ struct ClassesPage {
     bu: i64,
     locations: Vec<Opt>,
     days: Vec<DayGroup>,
+    from_days: i64,
+    hidden_count: usize,
+    show_hidden: bool,
     notice: Option<&'static str>,
     error: Option<String>,
 }
@@ -131,6 +134,8 @@ struct SettingsPage {
     csrf: String,
     email: String,
     gym: Option<GymView>,
+    from_days: i64,
+    hidden: Vec<store::HiddenName>,
     notice: Option<&'static str>,
     error: Option<String>,
 }
@@ -260,6 +265,9 @@ fn notice_text(code: Option<&str>) -> Option<&'static str> {
         "removed" => "Rule removed.",
         "password" => "Password changed.",
         "gym" => "Gym login saved.",
+        "hidden" => "Hidden. Classes with that name no longer show up in the list.",
+        "unhidden" => "Filter removed.",
+        "display" => "Display settings saved.",
         "welcome" => "Welcome! Enter your gym login below so bookings can be made.",
         _ => return None,
     })
@@ -463,6 +471,8 @@ pub async fn accept_invite<G: GymApi>(
 pub struct ClassesQuery {
     bu: Option<i64>,
     notice: Option<String>,
+    /// `hidden` shows the classes the user's hidden words filter out.
+    show: Option<String>,
 }
 
 pub async fn classes<G: GymApi>(
@@ -494,13 +504,30 @@ pub async fn classes<G: GymApi>(
         .collect();
     let attempts = store::attempt_statuses(&st.pool, uid, now - chrono::Duration::days(1)).await?;
     let rules = db::rules_for(&st.pool, uid).await?;
+    let from_days = store::list_from_days(&st.pool, uid).await?;
+    let hidden: Vec<String> = store::hidden_names(&st.pool, uid)
+        .await?
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    let show_hidden = q.show.as_deref() == Some("hidden");
+    let filters = views::Filters {
+        from_days,
+        to_days: views::LAST_DAY,
+        hidden: &hidden,
+        show_hidden,
+    };
+    let listing = views::build_days(&list, now, &filters, &picks, &attempts, &rules);
 
     Ok(render(ClassesPage {
         shell: shell(&auth, "classes"),
         csrf: auth.user.csrf_token.clone(),
         bu,
         locations: location_options(bu),
-        days: views::build_days(&list, now, 14, &picks, &attempts, &rules),
+        days: listing.days,
+        from_days,
+        hidden_count: listing.hidden_count,
+        show_hidden,
         notice: notice_text(q.notice.as_deref()),
         error,
     }))
@@ -783,6 +810,8 @@ async fn settings_page<G: GymApi>(
             csrf: auth.user.csrf_token.clone(),
             email: auth.user.email.clone(),
             gym,
+            from_days: store::list_from_days(&st.pool, auth.user.user_id).await?,
+            hidden: store::hidden_names(&st.pool, auth.user.user_id).await?,
             notice,
             error,
         },
@@ -885,4 +914,110 @@ pub async fn save_gym_login<G: GymApi>(
     )
     .await?;
     Ok(Redirect::to("/settings?notice=gym").into_response())
+}
+
+// ------------------------------------------------------------ display filters
+
+const MAX_HIDDEN_NAMES: usize = 100;
+
+/// Where to go after a form that can be sent from two pages.
+fn back_to(back: Option<&str>, business_unit: Option<i64>, notice: &str) -> Response {
+    let to = match back {
+        Some("settings") => format!("/settings?notice={notice}"),
+        _ => format!(
+            "/?bu={}&notice={notice}",
+            business_unit
+                .filter(|b| valid_location(*b))
+                .unwrap_or(LOCATIONS[0].0)
+        ),
+    };
+    Redirect::to(&to).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct HideForm {
+    csrf: String,
+    name: String,
+    /// `settings` or `classes`: which page sent the form.
+    back: Option<String>,
+    business_unit: Option<i64>,
+}
+
+pub async fn add_hidden<G: GymApi>(
+    State(st): St<G>,
+    auth: AuthUser,
+    Form(f): Form<HideForm>,
+) -> Result<Response, AppError> {
+    check_csrf(&auth, &f.csrf)?;
+    let uid = auth.user.user_id;
+    let name = f.name.trim().to_string();
+    let problem = if name.is_empty() || name.chars().count() > 60 {
+        Some("Enter a word from the class name (1-60 characters).")
+    } else if store::hidden_names(&st.pool, uid).await?.len() >= MAX_HIDDEN_NAMES {
+        Some("You have reached the limit of 100 hidden words.")
+    } else {
+        None
+    };
+    if let Some(msg) = problem {
+        return if f.back.as_deref() == Some("settings") {
+            settings_page(
+                &st,
+                &auth,
+                StatusCode::BAD_REQUEST,
+                None,
+                Some(msg.to_string()),
+            )
+            .await
+        } else {
+            Err(AppError::BadRequest(msg.to_string()))
+        };
+    }
+    store::add_hidden_name(&st.pool, uid, &name).await?;
+    Ok(back_to(f.back.as_deref(), f.business_unit, "hidden"))
+}
+
+#[derive(Deserialize)]
+pub struct UnhideForm {
+    csrf: String,
+    back: Option<String>,
+    business_unit: Option<i64>,
+}
+
+pub async fn remove_hidden<G: GymApi>(
+    State(st): St<G>,
+    auth: AuthUser,
+    Path(id): Path<i64>,
+    Form(f): Form<UnhideForm>,
+) -> Result<Response, AppError> {
+    check_csrf(&auth, &f.csrf)?;
+    if !store::delete_hidden_name(&st.pool, auth.user.user_id, id).await? {
+        return Err(AppError::NotFound("No such filter."));
+    }
+    Ok(back_to(f.back.as_deref(), f.business_unit, "unhidden"))
+}
+
+#[derive(Deserialize)]
+pub struct DisplayForm {
+    csrf: String,
+    from_days: i64,
+}
+
+pub async fn save_display<G: GymApi>(
+    State(st): St<G>,
+    auth: AuthUser,
+    Form(f): Form<DisplayForm>,
+) -> Result<Response, AppError> {
+    check_csrf(&auth, &f.csrf)?;
+    if !(0..=views::LAST_DAY).contains(&f.from_days) {
+        return settings_page(
+            &st,
+            &auth,
+            StatusCode::BAD_REQUEST,
+            None,
+            Some("Choose a number of days from 0 to 14.".into()),
+        )
+        .await;
+    }
+    store::set_list_from_days(&st.pool, auth.user.user_id, f.from_days).await?;
+    Ok(Redirect::to("/settings?notice=display").into_response())
 }

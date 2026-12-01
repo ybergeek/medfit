@@ -229,7 +229,16 @@ fn csrf_of(html: &str) -> String {
     after.split('"').next().unwrap().to_string()
 }
 
+/// Sign in showing classes from today, so most tests see the fake classes
+/// (which start 2-4 days ahead). The real default is 7 days.
 async fn sign_in(c: &Ctx, email: &str) -> Signed {
+    let s = sign_in_default(c, email).await;
+    store::set_list_from_days(&c.pool, s.id, 0).await.unwrap();
+    s
+}
+
+/// Sign in with the display settings a new user gets.
+async fn sign_in_default(c: &Ctx, email: &str) -> Signed {
     let id = match db::user_id_by_email(&c.pool, email).await.unwrap() {
         Some(id) => id,
         None => add_user(&c.pool, email).await,
@@ -1250,4 +1259,244 @@ async fn expired_unknown_and_inactive_invites_are_refused(pool: PgPool) {
             .is_none(),
         "no password was set"
     );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn new_users_see_classes_from_seven_days_ahead(pool: PgPool) {
+    let c = ctx(pool);
+    c.gym
+        .classes
+        .lock()
+        .unwrap()
+        .push(class(110, "Far Away Pilates", 26, 9));
+    let s = sign_in_default(&c, "alf@example.com").await;
+    assert_eq!(store::list_from_days(&c.pool, s.id).await.unwrap(), 7);
+
+    let page = get(&c, "/", &s.cookie).await;
+    assert!(page.body.contains("Far Away Pilates"));
+    assert!(
+        !page.body.contains("Styrka") && !page.body.contains("Zumba"),
+        "classes 2-3 days ahead are not listed"
+    );
+    assert!(page.body.contains("starting 7 days ahead"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_first_day_shown_can_be_changed_in_settings(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in_default(&c, "alf@example.com").await;
+    assert!(!get(&c, "/", &s.cookie).await.body.contains("Styrka"));
+
+    let r = post(&c, "/settings/display", &s, &[("from_days", "0")]).await;
+    assert_eq!(
+        (r.status, r.location()),
+        (StatusCode::SEE_OTHER, "/settings?notice=display")
+    );
+    let page = get(&c, "/", &s.cookie).await;
+    assert!(page.body.contains("Styrka") && page.body.contains("Showing classes from today"));
+    assert!(
+        get(&c, "/settings", &s.cookie)
+            .await
+            .body
+            .contains("value=\"0\"")
+    );
+
+    for bad in ["15", "-1", "99"] {
+        let r = post(&c, "/settings/display", &s, &[("from_days", bad)]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "from_days={bad}");
+        assert!(r.body.contains("0 to 14"));
+    }
+    assert_eq!(
+        store::list_from_days(&c.pool, s.id).await.unwrap(),
+        0,
+        "unchanged by bad input"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn hiding_a_class_name_removes_it_from_the_list_until_asked_to_show(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in(&c, "alf@example.com").await;
+    assert!(
+        get(&c, "/", &s.cookie)
+            .await
+            .body
+            .contains("title=\"Hide classes with this name\"")
+    );
+
+    let r = post(
+        &c,
+        "/hidden",
+        &s,
+        &[
+            ("name", "zumba"),
+            ("back", "classes"),
+            ("business_unit", "26"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.location()),
+        (StatusCode::SEE_OTHER, "/?bu=26&notice=hidden")
+    );
+
+    let page = get(&c, "/?bu=26", &s.cookie).await;
+    assert!(page.body.contains("Styrka") && !page.body.contains("Zumba"));
+    assert!(page.body.contains("1 hidden by your filters"));
+
+    let shown = get(&c, "/?bu=26&show=hidden", &s.cookie).await;
+    assert!(shown.body.contains("Zumba") && shown.body.contains("Showing 1 hidden"));
+    assert!(shown.body.contains("badge\">hidden"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_hidden_word_never_hides_a_picked_or_booked_class(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in(&c, "alf@example.com").await;
+    post(
+        &c,
+        "/picks",
+        &s,
+        &[("class_id", "101"), ("business_unit", "26")],
+    )
+    .await;
+    post(
+        &c,
+        "/hidden",
+        &s,
+        &[("name", "zumba"), ("back", "settings")],
+    )
+    .await;
+    let page = get(&c, "/", &s.cookie).await;
+    assert!(page.body.contains("Zumba") && page.body.contains("Picked"));
+    assert!(!page.body.contains("hidden by your filters"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn hidden_words_can_be_managed_in_settings(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in(&c, "alf@example.com").await;
+
+    let r = post(
+        &c,
+        "/hidden",
+        &s,
+        &[("name", "  Afro  "), ("back", "settings")],
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.location()),
+        (StatusCode::SEE_OTHER, "/settings?notice=hidden")
+    );
+    post(&c, "/hidden", &s, &[("name", "afro"), ("back", "settings")]).await; // same word again: no duplicate
+    let page = get(&c, "/settings", &s.cookie).await;
+    assert_eq!(page.body.matches("<strong>Afro</strong>").count(), 1);
+
+    for bad in ["", "   ", &"x".repeat(61)] {
+        let r = post(&c, "/hidden", &s, &[("name", bad), ("back", "settings")]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert!(r.body.contains("Enter a word"));
+    }
+
+    let id = store::hidden_names(&c.pool, s.id).await.unwrap()[0].id;
+    let r = post(
+        &c,
+        &format!("/hidden/{id}/delete"),
+        &s,
+        &[("back", "settings")],
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.location()),
+        (StatusCode::SEE_OTHER, "/settings?notice=unhidden")
+    );
+    assert!(store::hidden_names(&c.pool, s.id).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn hidden_words_belong_to_one_user_and_are_escaped(pool: PgPool) {
+    let c = ctx(pool);
+    let alf = sign_in(&c, "alf@example.com").await;
+    let eva = sign_in(&c, "eva@example.com").await;
+    post(
+        &c,
+        "/hidden",
+        &alf,
+        &[("name", "<b>zumba</b>"), ("back", "settings")],
+    )
+    .await;
+    post(
+        &c,
+        "/hidden",
+        &alf,
+        &[("name", "yoga"), ("back", "settings")],
+    )
+    .await;
+
+    let page = get(&c, "/settings", &alf.cookie).await;
+    assert!(!page.body.contains("<b>zumba</b>"), "must be escaped");
+    assert!(
+        !get(&c, "/settings", &eva.cookie)
+            .await
+            .body
+            .contains("yoga")
+    );
+    assert!(
+        get(&c, "/?bu=165", &eva.cookie).await.body.contains("Yoga"),
+        "Alf's filter does not apply to Eva"
+    );
+
+    let id = store::hidden_names(&c.pool, alf.id).await.unwrap()[0].id;
+    let r = post(
+        &c,
+        &format!("/hidden/{id}/delete"),
+        &eva,
+        &[("back", "settings")],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(store::hidden_names(&c.pool, alf.id).await.unwrap().len(), 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn display_forms_require_the_csrf_token(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in(&c, "alf@example.com").await;
+    let bad = Signed {
+        id: s.id,
+        cookie: s.cookie.clone(),
+        csrf: "nope".into(),
+    };
+    assert_eq!(
+        post(&c, "/hidden", &bad, &[("name", "zumba")]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(&c, "/settings/display", &bad, &[("from_days", "3")])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert!(store::hidden_names(&c.pool, s.id).await.unwrap().is_empty());
+    assert_eq!(store::list_from_days(&c.pool, s.id).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_user_can_hide_at_most_one_hundred_words(pool: PgPool) {
+    let c = ctx(pool);
+    let s = sign_in(&c, "alf@example.com").await;
+    for i in 0..100 {
+        store::add_hidden_name(&c.pool, s.id, &format!("word{i}"))
+            .await
+            .unwrap();
+    }
+    let r = post(
+        &c,
+        "/hidden",
+        &s,
+        &[("name", "one more"), ("back", "settings")],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("limit of 100"));
 }

@@ -169,10 +169,13 @@ pub fn router<G: GymApi>(state: Arc<AppState<G>>) -> Router {
         .route("/rules", get(pages::rules::<G>).post(pages::add_rule::<G>))
         .route("/rules/{id}/toggle", post(pages::toggle_rule::<G>))
         .route("/rules/{id}/delete", post(pages::delete_rule::<G>))
+        .route("/hidden", post(pages::add_hidden::<G>))
+        .route("/hidden/{id}/delete", post(pages::remove_hidden::<G>))
         .route("/history", get(pages::history::<G>))
         .route("/settings", get(pages::settings::<G>))
         .route("/settings/password", post(pages::change_password::<G>))
         .route("/settings/gym", post(pages::save_gym_login::<G>))
+        .route("/settings/display", post(pages::save_display::<G>))
         .layer(middleware::map_response(security_headers))
         .with_state(state)
 }

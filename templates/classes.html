@@ -5,6 +5,17 @@
 <div class="tabs">
 {% for l in locations %}<a href="/?bu={{ l.value }}" class="{% if l.selected %}on{% endif %}">{{ l.label }}</a>{% endfor %}
 </div>
+<p class="muted small">
+  {% if from_days == 0 %}Showing classes from today.{% else %}Showing classes starting {{ from_days }} days ahead and later.{% endif %}
+  <a href="/settings">Change</a>
+  {% if hidden_count > 0 %}
+    {% if show_hidden %}
+      &middot; Showing {{ hidden_count }} hidden. <a href="/?bu={{ bu }}">Hide them again</a>
+    {% else %}
+      &middot; {{ hidden_count }} hidden by your filters. <a href="/?bu={{ bu }}&amp;show=hidden">Show</a>
+    {% endif %}
+  {% endif %}
+</p>
 {% if let Some(n) = notice %}<p class="notice">{{ n }}</p>{% endif %}
 {% if let Some(e) = error %}<p class="error">{{ e }}</p>{% endif %}
 {% for day in days %}
@@ -21,6 +32,7 @@
       <span>{{ c.spots }} spots left</span>
       <span>{{ c.opens }}</span>
       {% if !c.status_label.is_empty() %}<span class="badge {{ c.status_class }}">{{ c.status_label }}</span>{% endif %}
+      {% if c.hidden %}<span class="badge">hidden</span>{% endif %}
     </div>
     {% if c.can_pick %}
     <form method="post" action="/picks" class="inline">
@@ -29,6 +41,15 @@
       <input type="hidden" name="business_unit" value="{{ bu }}">
       <label class="check"><input type="checkbox" name="waiting_list" value="1"> waiting list</label>
       <button>Book automatically</button>
+    </form>
+    {% endif %}
+    {% if c.can_hide %}
+    <form method="post" action="/hidden" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="name" value="{{ c.name }}">
+      <input type="hidden" name="back" value="classes">
+      <input type="hidden" name="business_unit" value="{{ bu }}">
+      <button class="secondary" title="Hide classes with this name">Hide</button>
     </form>
     {% endif %}
     {% if c.can_unpick %}

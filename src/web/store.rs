@@ -323,6 +323,66 @@ pub async fn gym_account(
     }))
 }
 
+/// First day shown on the Classes page, counted from today.
+pub async fn list_from_days(pool: &PgPool, user_id: i64) -> Result<i64, sqlx::Error> {
+    let days: i16 = sqlx::query_scalar("SELECT list_from_days FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(i64::from(days))
+}
+
+pub async fn set_list_from_days(pool: &PgPool, user_id: i64, days: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET list_from_days = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(days as i16)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HiddenName {
+    pub id: i64,
+    pub name: String,
+}
+
+pub async fn hidden_names(pool: &PgPool, user_id: i64) -> Result<Vec<HiddenName>, sqlx::Error> {
+    let rows =
+        sqlx::query("SELECT id, name FROM hidden_names WHERE user_id = $1 ORDER BY lower(name)")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| HiddenName {
+            id: r.get("id"),
+            name: r.get("name"),
+        })
+        .collect())
+}
+
+/// Add a word to hide. Returns `false` if the user already has it (in any case).
+pub async fn add_hidden_name(pool: &PgPool, user_id: i64, name: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO hidden_names (user_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(name)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn delete_hidden_name(pool: &PgPool, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("DELETE FROM hidden_names WHERE id = $2 AND user_id = $1")
+        .bind(user_id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,5 +623,56 @@ mod tests {
         let info = gym_account(&pool, uid).await.unwrap().unwrap();
         assert!(info.needs_attention);
         assert_eq!(info.status_message.as_deref(), Some("bad password"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_from_days_defaults_to_seven_and_is_per_user(pool: PgPool) {
+        let (a, b) = (
+            user(&pool, "a@example.com").await,
+            user(&pool, "b@example.com").await,
+        );
+        assert_eq!(list_from_days(&pool, a).await.unwrap(), 7);
+        set_list_from_days(&pool, a, 0).await.unwrap();
+        assert_eq!(list_from_days(&pool, a).await.unwrap(), 0);
+        assert_eq!(list_from_days(&pool, b).await.unwrap(), 7);
+        assert!(
+            set_list_from_days(&pool, a, 15).await.is_err(),
+            "database refuses values above 14"
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn hidden_names_are_unique_per_user_ignoring_case_and_scoped(pool: PgPool) {
+        let (a, b) = (
+            user(&pool, "a@example.com").await,
+            user(&pool, "b@example.com").await,
+        );
+        assert!(add_hidden_name(&pool, a, "Zumba").await.unwrap());
+        assert!(
+            !add_hidden_name(&pool, a, "zumba").await.unwrap(),
+            "same word, other case"
+        );
+        assert!(add_hidden_name(&pool, a, "Afro").await.unwrap());
+        assert!(
+            add_hidden_name(&pool, b, "Zumba").await.unwrap(),
+            "other user can hide it too"
+        );
+
+        let names: Vec<String> = hidden_names(&pool, a)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| h.name)
+            .collect();
+        assert_eq!(names, vec!["Afro", "Zumba"]);
+        assert_eq!(hidden_names(&pool, b).await.unwrap().len(), 1);
+
+        let id = hidden_names(&pool, a).await.unwrap()[0].id;
+        assert!(
+            !delete_hidden_name(&pool, b, id).await.unwrap(),
+            "other user cannot remove it"
+        );
+        assert!(delete_hidden_name(&pool, a, id).await.unwrap());
+        assert_eq!(hidden_names(&pool, a).await.unwrap().len(), 1);
     }
 }

@@ -31,3 +31,6 @@ input, select, button { font: inherit; padding: .5rem .6rem; border-radius: .5re
 input[type=checkbox] { padding: 0; }
 button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
 button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+.small { font-size: .9rem; }
+h3 { font-size: 1rem; margin: 1.2rem 0 .3rem; }
+input[type=number] { width: 6rem; }
